@@ -160,15 +160,3 @@ TypeScript end to end: Next.js 16, React 19, Tailwind 4, MapLibre GL, TanStack Q
 MIT. See [LICENSE](LICENSE).
 
 ---
-
-> **Note on the revamp.** This repository is a ground-up rebuild of the original
-> Sentient Labs hackathon project. The hackathon version proved the concept and won
-> the award. The rebuild brings it up to current engineering and research practice:
-> an evidence-first architecture with provenance and freshness on every record, a
-> safety validator gating all model output, 222 automated evals including the full
-> acceptance scenario, a research-driven security and correctness hardening pass
-> (rate limiting, bounded SSE, store lifecycle, prompt-injection defenses,
-> read-time confidence decay, the five-element warning rule — see
-> [docs/RESEARCH.md](./docs/RESEARCH.md)), and documentation grounded in the
-> current upstream Sentient stack ([docs/SENTIENT.md](./docs/SENTIENT.md))
-> rather than hackathon-week memory.
