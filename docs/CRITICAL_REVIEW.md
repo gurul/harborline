@@ -19,6 +19,8 @@ The first regression run reproduced **11 failures with 2 passing controls** befo
 
 The optional LLM validator does not establish per-entity semantic agreement. A freshly closed shelter supplies enough resource evidence for an LLM statement that it is open to pass the operational-word check. This fifth finding is **not fixed** by the routing patch. The next step is a constrained operational-claim contract with deterministic rendering, rather than claiming a few more regular expressions can prove arbitrary prose. See [ROADMAP.md](./ROADMAP.md#known-correctness-gap-llm-claim-grounding).
 
+*Update, 2027-01-01:* the validator now rejects a status that contradicts the record of a resource named in the same clause, so the closed-shelter example above no longer passes. Paraphrases and shortened names still can.
+
 The existing demonstration graph, approximate geometry sampling, accessibility-feature heuristic, and lack of live road-network coverage remain. Tests exercise synthetic and seeded scenarios, not real-world evacuation outcomes.
 
 ## Runtime cleanup

@@ -19,6 +19,8 @@ import {
   type Resource,
   type RouteCandidate,
   type RouteRecommendation,
+  HAZARD_BUFFER_M,
+  POINT_HAZARD_RADIUS_M,
   SEVERITY_RANK,
   eventMaxAge,
   formatAge,
@@ -42,23 +44,6 @@ const SAMPLE_STEP_M = 40;
  * Must exceed HAZARD_BUFFER_M.
  */
 const ENDPOINT_MARGIN_M = 40;
-/** Point-in-geometry buffer, in meters. */
-export const HAZARD_BUFFER_M = 30;
-
-/**
- * Standoff radius for POINT-geometry hazards, by severity. A point geometry
- * says where a hazard is, not how big it is — an extreme event reported as a
- * single coordinate (an earthquake epicenter, a point-stamped alert) does not
- * have a 30 m footprint. The wildfire trigger-buffer literature's direction
- * applies: when extent is unknown, err conservative and widen the standoff
- * with severity rather than under-blocking.
- */
-export const POINT_HAZARD_RADIUS_M: Record<CanonicalEvent["severity"], number> = {
-  minor: 30,
-  moderate: 100,
-  severe: 250,
-  extreme: 500,
-};
 
 /** Effective buffer for an event: severity-scaled for points, fixed otherwise. */
 function hazardBufferMeters(event: CanonicalEvent): number {

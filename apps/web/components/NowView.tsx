@@ -28,7 +28,7 @@ import {
   type Tone,
 } from "../lib/format";
 import { rankShelters, EXCLUSION_TEXT, type ShelterRanking } from "../lib/ranking";
-import { useEnvironment, useResources } from "../lib/queries";
+import { useEnvironment, useFireDetections, useResources } from "../lib/queries";
 import { useLiveFeed } from "../lib/useLiveFeed";
 import { useAppState } from "./AppState";
 import { usePreferences } from "./Preferences";
@@ -56,11 +56,19 @@ export function NowView() {
   const feed = useLiveFeed({ lat: user.lat, lon: user.lon });
   const resourcesQuery = useResources(user.lat, user.lon);
   const environment = useEnvironment(user.lat, user.lon);
+  const fireDetections = useFireDetections(user.lat, user.lon);
 
   const resources = useMemo(() => resourcesQuery.data?.resources ?? [], [resourcesQuery.data]);
+  const hazards = useMemo(
+    () => [
+      ...feed.events,
+      ...(fireDetections.data?.kind === "ok" ? fireDetections.data.events : []),
+    ],
+    [feed.events, fireDetections.data],
+  );
   const ranking = useMemo(
-    () => rankShelters(resources, feed.events, preferences.needs, now),
-    [resources, feed.events, preferences.needs, now],
+    () => rankShelters(resources, hazards, preferences.needs, now),
+    [resources, hazards, preferences.needs, now],
   );
   const otherPlaces = useMemo(() => {
     const others = resources.filter((r) => r.resource_type !== "shelter");
@@ -85,11 +93,22 @@ export function NowView() {
       <NearestShelterCard
         ranking={ranking}
         state={
-          resourcesQuery.isPending
-            ? "loading"
-            : resourcesQuery.isError && !resourcesQuery.data
-              ? "error"
-              : "ready"
+          // A shelter is only recommended once it has been checked against the
+          // hazard records: "no hazards loaded" is not "no hazards".
+          resourcesQuery.isError && !resourcesQuery.data
+            ? "error"
+            : feed.isError && !feed.hasData
+              ? "hazards_unknown"
+              : resourcesQuery.isPending || feed.isLoading || fireDetections.isPending
+                ? "loading"
+                : "ready"
+        }
+        hazardWarning={
+          feed.isError
+            ? `Could not refresh hazards. Checked against records from ${formatClock(feed.updatedAt)}.`
+            : fireDetections.isError
+              ? "Not checked against current satellite fire detections: they could not load."
+              : null
         }
         refreshFailedAt={
           resourcesQuery.isError && resourcesQuery.data ? resourcesQuery.dataUpdatedAt : null
@@ -98,7 +117,10 @@ export function NowView() {
         now={now}
         onRoute={requestRoute}
         onShowOnMap={(r) => select({ kind: "resource", id: r.resource_id }, { revealMap: true })}
-        onRetry={() => void resourcesQuery.refetch()}
+        onRetry={() => {
+          void resourcesQuery.refetch();
+          feed.refetch();
+        }}
         onAsk={() => ask("Where should I go right now?")}
       />
 
@@ -106,10 +128,7 @@ export function NowView() {
         <SectionHeading id="tiles-heading">Conditions near you</SectionHeading>
         <div className="grid grid-cols-2 gap-3 lg:gap-4">
           <StatusTile
-            {...alertsTile(feed, now)}
-            action={{ label: "Open alerts", onClick: () => setView("alerts") }}
-          />
-          <StatusTile
+            wide
             {...fireTile(environment, feed.events, now)}
             action={
               environment.data?.kind === "ok" && (environment.data.data.fire?.detections ?? 0) > 0
@@ -117,9 +136,13 @@ export function NowView() {
                 : undefined
             }
           />
+          <StatusTile
+            {...alertsTile(feed, now)}
+            action={{ label: "Open alerts", onClick: () => setView("alerts") }}
+          />
           <StatusTile {...airTile(environment, now)} />
           <StatusTile {...gaugeTile(environment, now)} />
-          <StatusTile {...powerTile(environment, feed.events)} wide />
+          <StatusTile {...powerTile(environment, feed.events)} />
         </div>
       </section>
 
@@ -165,6 +188,7 @@ function capacityText(r: NearbyResource): string {
 function NearestShelterCard({
   ranking,
   state,
+  hazardWarning,
   refreshFailedAt,
   userPoint,
   now,
@@ -174,7 +198,8 @@ function NearestShelterCard({
   onAsk,
 }: {
   ranking: ShelterRanking;
-  state: "loading" | "error" | "ready";
+  state: "loading" | "error" | "hazards_unknown" | "ready";
+  hazardWarning: string | null;
   refreshFailedAt: number | null;
   userPoint: [number, number];
   now: Date;
@@ -207,6 +232,17 @@ function NearestShelterCard({
           <p className="text-body text-white">
             No shelter can be recommended until the list loads. Do not read this as “no shelter
             exists”.
+          </p>
+          <div>
+            <Button onClick={onRetry}>Try again</Button>
+          </div>
+        </div>
+      ) : state === "hazards_unknown" ? (
+        <div className="mt-2 flex flex-col gap-3">
+          <p className="text-value font-semibold text-hl-moderate">Cannot recommend a shelter yet</p>
+          <p className="text-body text-white">
+            Hazard records could not load, so no shelter has been checked against fires or
+            evacuation orders. The shelters are still listed below.
           </p>
           <div>
             <Button onClick={onRetry}>Try again</Button>
@@ -261,6 +297,7 @@ function NearestShelterCard({
               Could not refresh the shelter list. Showing data from {formatClock(refreshFailedAt)}.
             </SourceLine>
           ) : null}
+          {hazardWarning ? <SourceLine warn>{hazardWarning}</SourceLine> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="action" onClick={() => onRoute(shelter)}>
               Route here
@@ -272,7 +309,7 @@ function NearestShelterCard({
 
       {state === "ready" && ranking.excluded.length > 0 ? (
         <details className="mt-3 text-meta text-hl-muted">
-          <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-lg text-white">
+          <summary className="min-h-11 cursor-pointer content-center rounded-lg text-white">
             {ranking.excluded.length} other {ranking.excluded.length === 1 ? "shelter" : "shelters"} left
             out
           </summary>
@@ -345,9 +382,8 @@ function PlaceList({
                   Verified {formatAge(place.last_verified_at, now)} · {place.provider}
                 </SourceLine>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {onRoute ? (
+                  {onRoute && !reason ? (
                     <Button
-                      variant={routedId === place.resource_id ? "secondary" : "secondary"}
                       onClick={() => onRoute(place)}
                       aria-label={`Route here: ${place.name}`}
                     >
@@ -478,7 +514,7 @@ function airTile(env: EnvQuery, now: Date): TileModel {
     now,
   );
   if (reading.status === "no_data" || reading.aqi === null) {
-    return { label, state: "empty", value: "No reading", detail: "No station reporting nearby.", source };
+    return { label, state: "empty", value: "No reading", detail: "No station reporting nearby.", source: reading.provider ? source : undefined };
   }
   const where = [reading.name, reading.distance_m !== null ? formatDistance(reading.distance_m) : null]
     .filter(Boolean)
@@ -519,7 +555,7 @@ function gaugeTile(env: EnvQuery, now: Date): TileModel {
     now,
   );
   if (reading.status === "no_data" || reading.stage_ft === null) {
-    return { label, state: "empty", value: "No reading", detail: "No gauge reporting nearby.", source };
+    return { label, state: "empty", value: "No reading", detail: "No gauge reporting nearby.", source: reading.provider ? source : undefined };
   }
   const category = FLOOD_TEXT[reading.flood_category ?? "unknown"];
   const detail = [

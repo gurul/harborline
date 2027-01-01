@@ -4,8 +4,6 @@ import { useMemo } from "react";
 import {
   SEVERITY_RANK,
   eventMaxAge,
-  geometryCentroid,
-  haversineMeters,
   isStale,
   type CanonicalEvent,
   type LonLat,
@@ -14,14 +12,13 @@ import {
 import {
   CONFIDENCE_TEXT,
   SEVERITY_WORD,
-  compassDirection,
   eventTypeLabel,
   firstSentence,
   formatAge,
   formatClock,
-  formatDistance,
   useNow,
 } from "../lib/format";
+import { eventDistance, eventWhere } from "../lib/eventPosition";
 import { useLiveFeed } from "../lib/useLiveFeed";
 import { useAppState } from "./AppState";
 
@@ -33,30 +30,21 @@ const URGENCY_RANK: Record<Urgency, number> = {
   past: 0,
 };
 
-function centroid(event: CanonicalEvent): LonLat | null {
-  try {
-    return geometryCentroid(event.geometry);
-  } catch {
-    return null;
-  }
-}
-
 /** The single most important active alert: severity, then urgency, then distance. */
 function topAlert(events: CanonicalEvent[], user: LonLat, now: Date) {
-  let best: { event: CanonicalEvent; distance: number; centre: LonLat | null } | null = null;
+  let best: { event: CanonicalEvent; distance: number } | null = null;
   for (const event of events) {
     if (event.status !== "active") continue;
     if (isStale(event.last_verified_at, eventMaxAge(event.event_type), now)) continue;
-    const centre = centroid(event);
-    const distance = centre ? haversineMeters(user, centre) : Number.POSITIVE_INFINITY;
+    const distance = eventDistance(event, user);
     if (!best) {
-      best = { event, distance, centre };
+      best = { event, distance };
       continue;
     }
     const bySeverity = SEVERITY_RANK[event.severity] - SEVERITY_RANK[best.event.severity];
     const byUrgency = URGENCY_RANK[event.urgency] - URGENCY_RANK[best.event.urgency];
     if (bySeverity > 0 || (bySeverity === 0 && (byUrgency > 0 || (byUrgency === 0 && distance < best.distance)))) {
-      best = { event, distance, centre };
+      best = { event, distance };
     }
   }
   return best;
@@ -88,11 +76,9 @@ export function SituationBanner() {
   }
 
   if (!top) return null;
-  const { event, distance, centre } = top;
+  const { event } = top;
   const alarm = SEVERITY_RANK[event.severity] >= SEVERITY_RANK.severe;
-  const where = Number.isFinite(distance)
-    ? `${formatDistance(distance)} ${centre ? compassDirection(userPoint, centre) : ""}`.trim()
-    : null;
+  const where = eventWhere(event, userPoint);
   const guidance = firstSentence(event.instructions) ?? firstSentence(event.description);
 
   const openDetail = () => {

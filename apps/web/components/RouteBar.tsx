@@ -71,7 +71,7 @@ export function RouteBar({ route, onClear }: { route: RouteState; onClear: () =>
       ) : null}
       {rejected.length > 0 ? (
         <details className="text-meta text-hl-muted">
-          <summary className="inline-flex min-h-11 cursor-pointer items-center text-white">
+          <summary className="min-h-11 cursor-pointer content-center text-white">
             {rejected.length} {rejected.length === 1 ? "route" : "routes"} rejected
           </summary>
           <ul className="flex flex-col gap-1 pb-1">

@@ -7,16 +7,19 @@ import { Button, SourceLine } from "./ui";
 /** Detail for one place on the map, with the route action. */
 export function PlaceCard({
   resource,
+  exclusion,
   now,
   onRoute,
   onClose,
 }: {
   resource: NearbyResource;
+  /** Why this place is left out of recommendations, or null. */
+  exclusion: string | null;
   now: Date;
   onRoute: (resource: NearbyResource) => void;
   onClose: () => void;
 }) {
-  const open = resource.operational_status === "open";
+  const open = resource.operational_status === "open" && !exclusion;
   return (
     <section
       aria-label={`Place: ${resource.name}`}
@@ -46,6 +49,7 @@ export function PlaceCard({
         </button>
       </div>
 
+      {exclusion ? <p className="text-meta text-hl-moderate">Not recommended: {exclusion}</p> : null}
       {resource.address ? <p className="text-meta text-white">{resource.address}</p> : null}
       {resource.accessibility_features.length > 0 ? (
         <p className="text-meta text-white">
@@ -80,7 +84,7 @@ export function PlaceCard({
         {resource.provider_tier}
       </SourceLine>
 
-      {resource.resource_type === "shelter" ? (
+      {resource.resource_type === "shelter" && !exclusion ? (
         <div className="mt-1">
           <Button variant="action" onClick={() => onRoute(resource)}>
             Route here

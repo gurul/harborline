@@ -24,24 +24,23 @@ import {
   type SourceRecord,
   type SourceTier,
   EventTypeSchema,
+  HAZARD_EVENT_TYPES,
   OperationalStatusSchema,
   ResourceTypeSchema,
   ageSeconds,
+  classifyResource,
+  containingHazard,
+  distanceToGeometryMeters,
+  eventDistanceMeters,
   eventMaxAge,
   formatAge,
   haversineMeters,
   isStale,
   observationMaxAge,
-  pointInGeometry,
   resourceMaxAge,
 } from "@harborline/event-schema";
-import { distanceToGeometryMeters, eventDistanceMeters, type EventStore } from "./store.js";
-import {
-  HAZARD_BUFFER_M,
-  POINT_HAZARD_RADIUS_M,
-  buildRecommendation,
-  calculateRoutes,
-} from "./router.js";
+import type { EventStore } from "./store.js";
+import { buildRecommendation, calculateRoutes } from "./router.js";
 import { planQuery, rankResources, resourceTypeFor, type QueryIntent } from "./planner.js";
 import type { EvidenceBundle, RejectedResource } from "./composer.js";
 
@@ -49,23 +48,6 @@ export interface ToolContext {
   store: EventStore;
   now: Date;
 }
-
-/**
- * Event types that can physically block or endanger travel.
- *
- * One list, shared by the evidence planner, the deterministic composer and the
- * API service, so "what counts as a hazard" cannot drift between the layer that
- * retrieves records and the layer that describes them.
- */
-export const HAZARD_EVENT_TYPES: EventType[] = [
-  "road_closure",
-  "flood",
-  "evacuation_order",
-  "landslide",
-  "fire",
-  "fire_perimeter",
-  "fire_detection",
-];
 
 /** Fire record types: official ones first, then satellite detections. */
 export const FIRE_EVENT_TYPES: EventType[] = ["fire", "fire_perimeter", "fire_detection"];
@@ -284,32 +266,6 @@ function enrichEvent(
   };
 }
 
-/**
- * Classify a resource for recommendation.
- *
- * Freshness is checked before status: a shelter reported open a day ago is not
- * evidence that it is open now. `unknown` is rejected as "closed" because the
- * record does not confirm it is open — the rejection vocabulary is fixed by the
- * REST contract, and "not confirmed open" is the honest reading of it.
- */
-function classifyResource(
-  resource: Resource,
-  now: Date,
-): "stale_status" | "full" | "closed" | null {
-  if (isStale(resource.last_verified_at, resourceMaxAge(resource.resource_type), now)) {
-    return "stale_status";
-  }
-  switch (resource.operational_status) {
-    case "open":
-      return null;
-    case "full":
-      return "full";
-    case "closed":
-    case "unknown":
-      return "closed";
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------
@@ -349,42 +305,6 @@ function get_event_details(
     event: enrichEvent(found.event, found.source_records, ctx.now, null),
     source_records: found.source_records.map((r) => provenance(r, ctx.now)),
   };
-}
-
-/**
- * Camp Fire lesson (Feather River Hospital, 2018-11-08): a facility inside an
- * active hazard footprint is not a destination, whatever its own status record
- * says — the hospital's roster still read "open" while its staff were carrying
- * patients out through the fire. A resource sitting inside the geometry of an
- * active evacuation order, or of an active severe-or-extreme blocking hazard,
- * is therefore rejected outright, with the same severity-scaled point
- * standoffs the router uses.
- *
- * Fail closed on age: a hazard record past its freshness budget has not been
- * re-confirmed, but it has not been withdrawn either. Ignoring it would use the
- * missing update as evidence that the area is now clear.
- */
-function containingHazard(
-  resource: Resource,
-  hazards: CanonicalEvent[],
-): CanonicalEvent | null {
-  const at = resource.location.coordinates as LonLat;
-  for (const event of hazards) {
-    if (!HAZARD_EVENT_TYPES.includes(event.event_type)) continue;
-    if (
-      event.event_type !== "evacuation_order" &&
-      event.severity !== "severe" &&
-      event.severity !== "extreme"
-    ) {
-      continue;
-    }
-    const buffer =
-      event.geometry.type === "Point"
-        ? POINT_HAZARD_RADIUS_M[event.severity]
-        : HAZARD_BUFFER_M;
-    if (pointInGeometry(at, event.geometry, buffer)) return event;
-  }
-  return null;
 }
 
 function detectionCautions(

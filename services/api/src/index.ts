@@ -9,6 +9,7 @@
  *   secure headers → CORS → rate limit → body limit → routes.
  * A request that will be refused should never reach body parsing.
  */
+import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -217,8 +218,11 @@ export async function main(): Promise<void> {
   });
 }
 
+// `pathToFileURL`, not string concatenation: a checkout path with a space is
+// percent-encoded in `import.meta.url`, and a plain comparison would then exit
+// without starting the server or printing an error.
 const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url === `file://${process.argv[1]}`;
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (invokedDirectly) {
   void main();

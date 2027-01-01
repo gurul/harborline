@@ -5,6 +5,7 @@
  * reads the same cache entry and the same freshness.
  */
 import { useQuery } from "@tanstack/react-query";
+import type { SourceHealth } from "@harborline/event-schema";
 import {
   DEFAULT_RADIUS_M,
   fetchEnvironment,
@@ -47,6 +48,11 @@ export function useFireDetections(lat: number, lon: number) {
     refetchInterval: 5 * 60_000,
     retry: 1,
   });
+}
+
+/** A source that was tried and is failing. One not tried yet is not a failure. */
+export function isSourceFailing(source: SourceHealth): boolean {
+  return source.circuit_open || (!source.healthy && source.consecutive_failures > 0);
 }
 
 export function useSourceHealth() {

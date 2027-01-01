@@ -17,6 +17,7 @@ import {
   type RouteRecommendation,
   type SourceRecord,
   type SourceTier,
+  HAZARD_EVENT_TYPES,
   ageSeconds,
   eventMaxAge,
   formatAge,
@@ -25,11 +26,7 @@ import {
   resourceMaxAge,
 } from "@harborline/event-schema";
 import { needMet, needsFromQuestion, planQuery, rankResources, type QueryIntent } from "./planner.js";
-import {
-  HAZARD_EVENT_TYPES,
-  type EnvironmentSummary,
-  type ResourceCaution,
-} from "./tools.js";
+import type { EnvironmentSummary, ResourceCaution } from "./tools.js";
 import { satelliteDisclosure } from "./router.js";
 
 /** Fraction of the freshness budget past which a record is "aging". */

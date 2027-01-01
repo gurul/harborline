@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { AssistantResponse, NearbyResource } from "@harborline/event-schema";
-import { askAssistant } from "../lib/api";
+import { ApiError, askAssistant } from "../lib/api";
 import { formatAge, useNow } from "../lib/format";
 import { serverAccessNeeds } from "../lib/preferences";
 import { answerDestination } from "../lib/ranking";
@@ -26,6 +26,23 @@ type ChatMessage =
   | { id: string; role: "user"; text: string }
   | { id: string; role: "answer"; response: AssistantResponse }
   | { id: string; role: "error"; text: string; question: string };
+
+/** What went wrong, in words a stressed person can act on. */
+function askErrorText(err: unknown): string {
+  if (err instanceof ApiError && err.status === 429) {
+    return "Too many questions in a short time. Wait a few seconds, then try again.";
+  }
+  if (err instanceof ApiError && err.status === 400) {
+    return "Harborline could not read that question. Try asking it another way.";
+  }
+  const reason =
+    err instanceof ApiError
+      ? "Harborline had a problem answering."
+      : err instanceof DOMException && err.name === "TimeoutError"
+        ? "Harborline took too long to answer."
+        : "Could not reach Harborline.";
+  return `${reason} No answer is shown rather than an unverified one.`;
+}
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -72,7 +89,7 @@ export function AskView({ active }: { active: boolean }) {
             id: nextId("e"),
             role: "error",
             question: trimmed,
-            text: `Could not reach Harborline (${err instanceof Error ? err.message : "network error"}). No answer is shown rather than an unverified one.`,
+            text: askErrorText(err),
           },
         ]);
       } finally {
@@ -85,10 +102,11 @@ export function AskView({ active }: { active: boolean }) {
 
   // Questions sent from elsewhere ("What should I do?" in the banner).
   useEffect(() => {
-    if (!pendingQuestion) return;
+    // One at a time: a question sent while another is answered waits its turn.
+    if (!pendingQuestion || pending) return;
     consumeQuestion(pendingQuestion.nonce);
     void submit(pendingQuestion.text);
-  }, [pendingQuestion, consumeQuestion, submit]);
+  }, [pendingQuestion, pending, consumeQuestion, submit]);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

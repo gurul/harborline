@@ -535,6 +535,8 @@ question + lat/lon
 │  7. LLM-only: an active severe/extreme hazard in evidence    │
 │     with no recommended_action — the five-element warning    │
 │     model (ORNL-6609) ("missing_protective_action")          │
+│  8. LLM-only: a named place given a status its own record    │
+│     contradicts ("status_mismatch")                          │
 │                                                              │
 │  → { ok: true } | { ok: false, violations: [...] }           │
 └──────────────────────────┬───────────────────────────────────┘

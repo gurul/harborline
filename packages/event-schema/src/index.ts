@@ -8,3 +8,4 @@ export * from "./confidence.js";
 export * from "./freshness.js";
 export * from "./connector.js";
 export * from "./assistant.js";
+export * from "./resource-policy.js";

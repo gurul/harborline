@@ -304,6 +304,15 @@ export function validateResponse(
     );
   }
 
+  // --- Rule 11: a named place's stated status must match its own record ----
+  // Rule 1 only asks whether ANY resource evidence exists, so one closed
+  // shelter used to be enough to let "that shelter is open" through. Model
+  // path only: a rejection costs wording, never the answer, so this errs
+  // toward rejecting.
+  if (response.composed_by === "llm") {
+    violations.push(...statusContradictions(text, resources));
+  }
+
   // --- Rule 6: LLM-stated entities must be grounded in the bundle -----------
   // Prompt-injection hardening. A poisoned upstream field can talk the model
   // into emitting a phone number or address that is not in the evidence — the
@@ -315,6 +324,106 @@ export function validateResponse(
   }
 
   return { ok: violations.length === 0, violations };
+}
+
+type StatusClaim = "open" | "closed" | "full";
+
+const STATUS_CLAIM =
+  /\b(?:(open|opened|operating|accepting)|(closed|shut)|(full|at capacity|no (?:space|room|beds|places)))\b/gi;
+const NEGATED_BEFORE = /\b(?:not|no longer|never|\w+n['’]t)\s+(?:\w+\s+){0,2}$/i;
+/** "whether it is open" asserts nothing. */
+const HYPOTHETICAL_BEFORE = /\b(?:if|whether)\b[^,;]*$/i;
+const ROAD_WORD = /\b(?:roads?|streets?|routes?|closures?|highway|ave|avenue|st|rd|blvd|hwy)\b/i;
+const CLAUSE_BREAK = /[,;]|\s[—–-]\s|\b(?:and|but|so|while|whereas|although|though)\b/i;
+const REFERS_BACK = /^\W*(?:it|they|this|that|the (?:shelter|site|facility|location|place))\b/i;
+
+function statusClaims(segment: string): { status: StatusClaim; negated: boolean }[] {
+  const out: { status: StatusClaim; negated: boolean }[] = [];
+  for (const match of segment.matchAll(STATUS_CLAIM)) {
+    const before = segment.slice(0, match.index);
+    if (HYPOTHETICAL_BEFORE.test(before)) continue;
+    const status: StatusClaim = match[1] ? "open" : match[2] ? "closed" : "full";
+    // "the closed part of Oleander Ave" is about a road, not the shelter.
+    if (status === "closed" && ROAD_WORD.test(segment)) continue;
+    out.push({ status, negated: NEGATED_BEFORE.test(before) });
+  }
+  return out;
+}
+
+/**
+ * Places the text gives a status their own record contradicts.
+ *
+ * Each sentence is cut into clauses, and each status word is attributed to the
+ * place named in its clause, or to the last place named when the clause names
+ * none. This is a heuristic over prose, not a proof: a paraphrase that avoids
+ * the status words, or a shortened name, is not caught.
+ */
+function statusContradictions(text: string, resources: NearbyResource[]): string[] {
+  // Longest name first, so "Chico High School Gym" is not read as "Chico High School".
+  const named = resources
+    .filter((r) => r.name.trim() !== "")
+    .sort((a, b) => b.name.length - a.name.length);
+  if (named.length === 0) return [];
+
+  // Swap names for tokens: a name may contain "and", a comma or a period.
+  let marked = text;
+  named.forEach((r, i) => {
+    const escaped = r.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    marked = marked.replace(new RegExp(escaped, "gi"), `\u0001${i}\u0002`);
+  });
+
+  const violations = new Set<string>();
+  let subject: number | null = null;
+
+  for (const sentence of marked.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!REFERS_BACK.test(sentence)) subject = null;
+    const claimed = new Map<number, { status: StatusClaim; negated: boolean }[]>();
+    const add = (index: number, segment: string) => {
+      claimed.set(index, [...(claimed.get(index) ?? []), ...statusClaims(segment)]);
+    };
+    // Places listed on their own ("A and B are open") share the next claim.
+    let listed: number[] = [];
+
+    for (const clause of sentence.split(CLAUSE_BREAK)) {
+      const mentions = [...clause.matchAll(/\u0001(\d+)\u0002/g)];
+      if (mentions.length === 0) {
+        if (subject !== null) add(subject, clause);
+        continue;
+      }
+      mentions.forEach((mention, i) => {
+        const index = Number(mention[1]);
+        const start = i === 0 ? 0 : mention.index;
+        const segment = clause.slice(start, mentions[i + 1]?.index ?? clause.length);
+        add(index, segment);
+        for (const earlier of listed) add(earlier, segment);
+        const rest = segment.replace(/\u0001\d+\u0002/g, "").trim();
+        listed = rest.split(/\s+/).filter(Boolean).length <= 2 && statusClaims(segment).length === 0
+          ? [...listed, index]
+          : [];
+        subject = index;
+      });
+    }
+
+    for (const [index, claims] of claimed) {
+      const resource = named[index]!;
+      const recorded = resource.operational_status;
+      const saysFull = claims.some((c) => c.status === "full" && !c.negated);
+      for (const { status, negated } of claims) {
+        const noPlacesLeft = resource.capacity_available !== null && resource.capacity_available <= 0;
+        const matches =
+          status === recorded ||
+          (status === "full" && noPlacesLeft) ||
+          // "open but full" restates a full shelter correctly.
+          (status === "open" && recorded === "full" && saysFull);
+        if (negated ? status === recorded : !matches) {
+          violations.add(
+            `status_mismatch: answer says "${resource.name}" is ${negated ? "not " : ""}${status} but its record reads "${recorded}"`,
+          );
+        }
+      }
+    }
+  }
+  return [...violations];
 }
 
 /**

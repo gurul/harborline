@@ -13,7 +13,6 @@ import {
   type CanonicalEvent,
   type EventStatus,
   type EventType,
-  type Geometry,
   type LonLat,
   type NearbyObservation,
   type NearbyResource,
@@ -28,12 +27,11 @@ import {
   SEVERITY_RANK,
   computeConfidence,
   confidenceLabel,
-  distanceToLineStringMeters,
+  distanceToGeometryMeters,
+  eventDistanceMeters,
   eventMaxAge,
-  geometryCentroid,
   haversineMeters,
   observationMaxAge,
-  pointInGeometry,
   resourceMaxAge,
 } from "@harborline/event-schema";
 
@@ -48,40 +46,6 @@ export function highestTier(tiers: readonly SourceTier[]): SourceTier | null {
     }
   }
   return best;
-}
-
-/**
- * Approximate distance from a point to a geometry, in meters.
- * Returns 0 when the point falls inside a polygon.
- */
-export function distanceToGeometryMeters(pt: LonLat, geom: Geometry): number {
-  switch (geom.type) {
-    case "Point":
-      return haversineMeters(pt, geom.coordinates as LonLat);
-    case "LineString":
-      return distanceToLineStringMeters(pt, geom.coordinates as LonLat[]);
-    case "Polygon":
-    case "MultiPolygon": {
-      if (pointInGeometry(pt, geom)) return 0;
-      const rings: LonLat[][] =
-        geom.type === "Polygon"
-          ? (geom.coordinates as LonLat[][])
-          : (geom.coordinates.flat() as LonLat[][]);
-      let best = Infinity;
-      for (const ring of rings) {
-        best = Math.min(best, distanceToLineStringMeters(pt, ring));
-      }
-      return best;
-    }
-  }
-}
-
-/** Distance used for radius filtering: geometry-aware, centroid as a floor. */
-export function eventDistanceMeters(pt: LonLat, event: CanonicalEvent): number {
-  return Math.min(
-    distanceToGeometryMeters(pt, event.geometry),
-    haversineMeters(pt, geometryCentroid(event.geometry)),
-  );
 }
 
 /**

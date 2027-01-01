@@ -158,6 +158,7 @@ export function fetchEvent(
 export interface ResourcesQuery {
   lat: number;
   lon: number;
+  radius_m?: number;
   type?: string;
   status?: string;
 }
@@ -170,6 +171,9 @@ export async function fetchResources(
     `/v1/resources${qs({
       lat: query.lat,
       lon: query.lon,
+      // Sent explicitly: the server's own default is smaller than the 8 km the
+      // dashboard tells people it searched.
+      radius_m: query.radius_m ?? DEFAULT_RADIUS_M,
       type: query.type,
       status: query.status,
     })}`,
@@ -177,7 +181,6 @@ export async function fetchResources(
   );
   return { resources: Array.isArray(response?.resources) ? response.resources : [] };
 }
-
 
 export interface AskBody {
   question: string;

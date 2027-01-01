@@ -4,8 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   eventMaxAge,
-  geometryCentroid,
-  haversineMeters,
   isStale,
   type CanonicalEvent,
   type LonLat,
@@ -17,13 +15,12 @@ import {
   SEVERITY_WORD,
   TONE_BAR_CLASS,
   TONE_TEXT_CLASS,
-  compassDirection,
   eventTypeLabel,
   formatAge,
   formatClock,
-  formatDistance,
   useNow,
 } from "../lib/format";
+import { eventDistance, eventWhere } from "../lib/eventPosition";
 import { useLiveFeed } from "../lib/useLiveFeed";
 import { useAppState } from "./AppState";
 import { Button, SourceLine } from "./ui";
@@ -39,25 +36,12 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 
 const NEAR_RADIUS_M = 3_000;
 
-function centroidOf(event: CanonicalEvent): LonLat | null {
-  try {
-    return geometryCentroid(event.geometry);
-  } catch {
-    return null;
-  }
-}
-
-function distanceFrom(event: CanonicalEvent, user: LonLat): number {
-  const c = centroidOf(event);
-  return c ? haversineMeters(user, c) : Number.POSITIVE_INFINITY;
-}
-
 function applyFilter(events: CanonicalEvent[], key: FilterKey, user: LonLat): CanonicalEvent[] {
   switch (key) {
     case "official":
       return events.filter((e) => e.best_tier === "A" || e.best_tier === "B");
     case "near":
-      return events.filter((e) => distanceFrom(e, user) <= NEAR_RADIUS_M);
+      return events.filter((e) => eventDistance(e, user) <= NEAR_RADIUS_M);
     case "weather":
       return events.filter((e) => e.event_type === "weather_warning" || e.event_type === "flood");
     default:
@@ -148,7 +132,7 @@ export function AlertsView() {
             <li key={event.event_id}>
               <AlertRow
                 event={event}
-                distanceM={distanceFrom(event, userPoint)}
+                user={userPoint}
                 now={now}
                 onSelect={() => select({ kind: "event", id: event.event_id })}
               />
@@ -160,11 +144,11 @@ export function AlertsView() {
   );
 }
 
-function metaLine(event: CanonicalEvent, distanceM: number, now: Date, direction?: string): string {
+function metaLine(event: CanonicalEvent, user: LonLat, now: Date): string {
   return [
     CONFIDENCE_TEXT[event.confidence_label],
     eventTypeLabel(event.event_type),
-    Number.isFinite(distanceM) ? `${formatDistance(distanceM)}${direction ? ` ${direction}` : ""}` : null,
+    eventWhere(event, user),
     formatAge(event.last_verified_at, now),
   ]
     .filter(Boolean)
@@ -173,12 +157,12 @@ function metaLine(event: CanonicalEvent, distanceM: number, now: Date, direction
 
 function AlertRow({
   event,
-  distanceM,
+  user,
   now,
   onSelect,
 }: {
   event: CanonicalEvent;
-  distanceM: number;
+  user: LonLat;
   now: Date;
   onSelect: () => void;
 }) {
@@ -195,7 +179,7 @@ function AlertRow({
         <span className="text-body font-medium text-white">{event.headline}</span>
         <span className="text-meta">
           <span className={TONE_TEXT_CLASS[tone]}>{SEVERITY_WORD[event.severity]}</span>
-          <span className="text-hl-muted"> · {metaLine(event, distanceM, now)}</span>
+          <span className="text-hl-muted"> · {metaLine(event, user, now)}</span>
         </span>
         {event.status !== "active" ? (
           <span className="text-meta text-hl-muted">No longer active ({event.status})</span>
@@ -257,10 +241,7 @@ function AlertDetail({
             </span>
             <span className="text-hl-muted">
               {" · "}
-              {(() => {
-                const c = centroidOf(event);
-                return metaLine(event, distanceFrom(event, user), now, c ? compassDirection(user, c) : undefined);
-              })()}
+              {metaLine(event, user, now)}
             </span>
           </p>
           <h2

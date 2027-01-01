@@ -126,23 +126,76 @@ export function distanceToLineStringMeters(pt: LonLat, line: LonLat[]): number {
 }
 
 export function distanceToSegmentMeters(pt: LonLat, a: LonLat, b: LonLat): number {
+  return nearestOnSegment(pt, a, b).distance_m;
+}
+
+/** The closest place on a geometry, and how far away it is. */
+export interface NearestPoint {
+  point: LonLat;
+  distance_m: number;
+}
+
+function nearestOnSegment(pt: LonLat, a: LonLat, b: LonLat): NearestPoint {
   // Project into a local equirectangular plane centered at the point.
   const kx = Math.cos((pt[1] * Math.PI) / 180) * 111_320;
   const ky = 110_574;
-  const px = 0;
-  const py = 0;
   const ax = (a[0] - pt[0]) * kx;
   const ay = (a[1] - pt[1]) * ky;
-  const bx = (b[0] - pt[0]) * kx;
-  const by = (b[1] - pt[1]) * ky;
-  const dx = bx - ax;
-  const dy = by - ay;
+  const dx = (b[0] - a[0]) * kx;
+  const dy = (b[1] - a[1]) * ky;
   const lenSq = dx * dx + dy * dy;
-  let t = lenSq === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lenSq;
+  let t = lenSq === 0 ? 0 : (-ax * dx - ay * dy) / lenSq;
   t = Math.max(0, Math.min(1, t));
   const cx = ax + t * dx;
   const cy = ay + t * dy;
-  return Math.sqrt(cx * cx + cy * cy);
+  return {
+    point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+    distance_m: Math.sqrt(cx * cx + cy * cy),
+  };
+}
+
+/**
+ * The nearest point of a geometry. Inside a polygon the answer is the point
+ * itself at distance 0: someone standing in a hazard area is not "3 km from"
+ * it just because its centre is.
+ */
+export function nearestPointOnGeometry(pt: LonLat, geom: Geometry): NearestPoint {
+  if (geom.type === "Point") {
+    const point = geom.coordinates as LonLat;
+    return { point, distance_m: haversineMeters(pt, point) };
+  }
+  if (geom.type !== "LineString" && pointInGeometry(pt, geom)) return { point: pt, distance_m: 0 };
+  const lines = (
+    geom.type === "LineString"
+      ? [geom.coordinates]
+      : geom.type === "Polygon"
+        ? geom.coordinates
+        : geom.coordinates.flat()
+  ) as LonLat[][];
+  let best: NearestPoint = { point: pt, distance_m: Infinity };
+  for (const line of lines) {
+    for (let i = 0; i < line.length - 1; i++) {
+      const candidate = nearestOnSegment(pt, line[i]!, line[i + 1]!);
+      if (candidate.distance_m < best.distance_m) best = candidate;
+    }
+  }
+  return best;
+}
+
+/**
+ * Approximate distance from a point to a geometry, in meters.
+ * Returns 0 when the point falls inside a polygon.
+ */
+export function distanceToGeometryMeters(pt: LonLat, geom: Geometry): number {
+  return nearestPointOnGeometry(pt, geom).distance_m;
+}
+
+/** Distance used for radius filtering: geometry-aware, centroid as a floor. */
+export function eventDistanceMeters(pt: LonLat, event: { geometry: Geometry }): number {
+  return Math.min(
+    distanceToGeometryMeters(pt, event.geometry),
+    haversineMeters(pt, geometryCentroid(event.geometry)),
+  );
 }
 
 export function geometryCentroid(geom: Geometry): LonLat {

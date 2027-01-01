@@ -17,7 +17,7 @@
     "precheck": "npm run build:libs",
     "check": "npm run check --workspaces --if-present",
     "pretest": "npm run build:libs",
-    "test": "npm run test -w evals",
+    "test": "npm run test -w evals && npm run test -w apps/web",
     "scorecard": "node scripts/scorecard.mjs",
     "smoke:live": "node scripts/live-smoke.mjs",
     "dev:api": "npm run dev -w services/api",
