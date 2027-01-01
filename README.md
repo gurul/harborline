@@ -32,7 +32,7 @@ Built for the **Sentient Labs Hackathon (50 Selected Builders)**, where it won *
 
 ## Why it is different
 
-Most disaster chatbots put the model in front: they search, summarize, and hope the summary is right. Harborline puts a verified geospatial event layer in front and treats the model as a constrained interface to it, to constrain model output. Its heuristic validator catches specific failure patterns, but does not establish complete semantic grounding of optional LLM wording. The whole demo runs deterministically offline (`DEMO_MODE=1` seeds a California wildfire scenario over Chico, with every demo provider name prefixed `DEMO ·`), and 222 automated eval tests enforce the acceptance scenario and the hardening invariants: the stale shelter is rejected, the closed road is eliminated, and the lowest-risk route is recommended with sources and timestamps.
+Most disaster chatbots put the model in front: they search, summarize, and hope the summary is right. Harborline puts a verified geospatial event layer in front and treats the model as a constrained interface to it, to constrain model output. Its heuristic validator catches specific failure patterns, but does not establish complete semantic grounding of optional LLM wording. The whole demo runs deterministically offline (`DEMO_MODE=1` seeds a California wildfire scenario over Chico, with every demo provider name prefixed `DEMO ·`), and 244 automated eval tests enforce the acceptance scenario and the hardening invariants: the stale shelter is rejected, the closed road is eliminated, and the lowest-risk route is recommended with sources and timestamps.
 
 The [critical code review](./docs/CRITICAL_REVIEW.md) added regressions for consistent shelter selection and routing, hazard checks on route approaches, unavailable destinations, and travel advice when no route is verified. A second review (2026-11-15) found routes through severe fire areas, stale hazards ignored in shelter checks, and a hand-typed benchmark score; its fixes and regressions are listed in the same document. `.era/runtime` is local runtime state and is not included in the repository.
 
@@ -78,7 +78,9 @@ The web app at `apps/web` has four views. On a desktop the map stays on the righ
 - **Alerts** lists active alerts with filters (All, Official, Within 3 km, Weather) and opens each one with its instructions and sources.
 - **Ask** sends a question to the assistant. When the answer names a shelter, **Route to** draws the route that came with the answer.
 
-**Settings** holds your location (device, a point you pick on the map, or the demo default), your access needs and a larger-text option. The browser saves these in `localStorage` on your device. Your location is sent with each data request. The access needs the API understands (wheelchair access, accessible restroom, pets) are sent with each question to the assistant.
+The dashboard applies the same shelter policy as the server (`packages/event-schema/src/resource-policy.ts`). Until the hazard records load it recommends no shelter. Distances to an alert are measured to its nearest edge, and an area you are inside reads "At your location".
+
+**Settings** holds your location (device, a point you pick on the map, or the demo default), your access needs, a larger-text option, and a list of the data sources with the last time each one answered. The browser saves these in `localStorage` on your device. Your location is sent with each data request. The access needs the API understands (wheelchair access, accessible restroom, pets) are sent with each question to the assistant.
 
 ## Quick start
 
@@ -98,7 +100,7 @@ Open **<http://localhost:3000>**. The seeded scenario gives you an active wildfi
 1. Structured records determine facts; the language layer only restates them.
 2. Every displayed fact carries its provider, trust tier, and `last_verified_at` timestamp.
 3. Freshness is enforced. Stale records appear with their age, but they are not recommended or described as current.
-4. The deterministic composer uses structured records; missing data comes back as "unknown / not verified". Optional LLM wording still has a known semantic-validation gap described in [review findings](./docs/CRITICAL_REVIEW.md).
+4. The deterministic composer uses structured records; missing data comes back as "unknown / not verified". On the optional LLM path, an answer that gives a named shelter a status its record contradicts is rejected. Paraphrased claims remain a known semantic-validation gap described in [review findings](./docs/CRITICAL_REVIEW.md).
 5. The confidence score stays internal; users see one of four calibration-honest labels instead of a percentage.
 6. Contradicting sources are shown side by side instead of being averaged.
 7. The system avoids guarantee language: routes carry `"routing": "demonstration"` and hedged wording by construction.
@@ -130,7 +132,7 @@ Geography is not scattered through the code: everything location-specific — ma
 | `npm run dev:web` | Run the web app on `:3000` |
 | `npm run build` | Build every workspace in dependency order |
 | `npm run check` | Builds the libraries, then `tsc --noEmit` across all workspaces. Works from a clean clone |
-| `npm test` | Builds the libraries, then 222 Vitest evals (plus 1 skipped: the out-of-scope benchmark criterion): safety validator, dedup, freshness, hardening invariants, acceptance scenario, review regressions, Camp Fire real-to-sim benchmark, satellite-fire safety rules, feed normalization from recorded responses, environment route |
+| `npm test` | Builds the libraries, then 244 Vitest evals (plus 1 skipped: the out-of-scope benchmark criterion): safety validator, dedup, freshness, hardening invariants, acceptance scenario, review regressions, Camp Fire real-to-sim benchmark, satellite-fire safety rules, feed normalization from recorded responses, shared shelter policy, environment route. Then 11 dashboard tests (`apps/web/lib`) |
 | `npm run -s smoke:live` | Calls each fire, air, gauge and smoke connector once against the live service. Prints one line per connector, then `LIVE_SMOKE_OK` only when all return ok (exit 1 otherwise). Makes real network calls, so CI does not run it. Needs `npm run build:libs` first |
 | `npm run scorecard` | Computes the Camp Fire scorecard from the replay tests; `-- --verify-docs` also checks this README and docs/BENCHMARK.md state the same count. Needs `npm run build` first |
 

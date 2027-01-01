@@ -1,15 +1,14 @@
 /**
  * Which shelter the Now view recommends, and why the others are left out.
  *
- * Mirrors the server's resource policy: a shelter must be open, re-verified
- * inside its freshness window, have room, and not sit inside an active severe
- * hazard area. Among the rest, access needs rank first, then distance.
+ * Applies the server's resource policy (`resource-policy.ts` in the schema
+ * package): a shelter must be open, re-verified inside its freshness window,
+ * have room, and not sit inside an active evacuation order or severe hazard
+ * area. Among the rest, access needs rank first, then distance.
  */
 import {
-  SEVERITY_RANK,
-  isStale,
-  pointInGeometry,
-  resourceMaxAge,
+  classifyResource,
+  containingHazard,
   type AssistantResponse,
   type CanonicalEvent,
   type NearbyResource,
@@ -39,41 +38,29 @@ function petsAccepted(resource: NearbyResource): boolean {
   return !/\b(no pets|not allowed|not accepted|prohibited|service animals only)\b/.test(policy);
 }
 
-function exclusionFor(
+/** The server's own policy, in the dashboard's words. `hazards` holds active events only. */
+export function exclusionFor(
   resource: NearbyResource,
   hazards: CanonicalEvent[],
   now: Date,
 ): ExclusionReason | null {
-  if (resource.operational_status === "closed") return "closed";
-  if (resource.operational_status === "full") return "full";
-  if (resource.operational_status === "unknown") return "status_unknown";
-  if (resource.capacity_available !== null && resource.capacity_available <= 0) return "full";
-  if (isStale(resource.last_verified_at, resourceMaxAge(resource.resource_type), now)) {
-    return "stale";
+  const rejection = classifyResource(resource, now);
+  if (rejection === "stale_status") return "stale";
+  if (rejection === "full") return "full";
+  if (rejection === "closed") {
+    return resource.operational_status === "unknown" ? "status_unknown" : "closed";
   }
-  const at = resource.location.coordinates as [number, number];
-  for (const hazard of hazards) {
-    try {
-      if (pointInGeometry(at, hazard.geometry)) return "inside_hazard";
-    } catch {
-      // Geometry that cannot be tested does not exclude a shelter.
-    }
-  }
-  return null;
+  return containingHazard(resource, hazards) ? "inside_hazard" : null;
 }
 
+/** `events` must include satellite fire detections: the policy counts severe ones. */
 export function rankShelters(
   resources: NearbyResource[],
   events: CanonicalEvent[],
   needs: AccessNeed[],
   now: Date,
 ): ShelterRanking {
-  const hazards = events.filter(
-    (e) =>
-      e.status === "active" &&
-      SEVERITY_RANK[e.severity] >= SEVERITY_RANK.severe &&
-      (e.geometry.type === "Polygon" || e.geometry.type === "MultiPolygon"),
-  );
+  const hazards = events.filter((e) => e.status === "active");
   const shelters = resources.filter((r) => r.resource_type === "shelter");
   const eligible: NearbyResource[] = [];
   const excluded: ShelterRanking["excluded"] = [];

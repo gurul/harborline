@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   CanonicalEventSchema,
   SEVERITY_RANK,
-  geometryCentroid,
-  haversineMeters,
+  eventDistanceMeters,
   type CanonicalEvent,
   type LonLat,
 } from "@harborline/event-schema";
@@ -24,9 +23,9 @@ export interface LiveFeedOptions {
   lon: number;
   radiusM?: number;
   /**
-   * Only one component should own the SSE connection per mount tree; the
-   * connection is ref-counted internally, so leaving this true everywhere is
-   * still a single EventSource.
+   * Merge the SSE stream into the cache entry. One mounted component does this
+   * (the connection status in the top bar); the rest read the same entry. Every
+   * extra subscriber would repeat each merge and each resync refetch.
    */
   subscribe?: boolean;
 }
@@ -49,7 +48,9 @@ export function sortEvents(events: CanonicalEvent[]): CanonicalEvent[] {
 
 /**
  * The stream is not radius-scoped, but every cache entry is. Without this an
- * event 60 km away lands in a 5 km-filtered list. Geometry we cannot place is
+ * event 60 km away lands in a 5 km-filtered list. Measured to the geometry's
+ * edge, as the server does: a wide fire can reach a person whose distance from
+ * its centre is outside the radius. Geometry we cannot place is
  * treated as out of range — the next refetch is authoritative either way.
  */
 function withinRadius(
@@ -59,7 +60,7 @@ function withinRadius(
 ): boolean {
   if (!event.geometry) return false;
   try {
-    return haversineMeters(anchor, geometryCentroid(event.geometry)) <= radiusM;
+    return eventDistanceMeters(anchor, event) <= radiusM;
   } catch {
     return false;
   }
@@ -73,12 +74,16 @@ function withinRadius(
  */
 export const MAX_CACHED_EVENTS = 500;
 
-function mergeEvent(
+export function mergeEvent(
   previous: EventsResponse | undefined,
   incoming: CanonicalEvent,
-): EventsResponse {
-  const existing = previous?.events ?? [];
+): EventsResponse | undefined {
+  // No list yet: one frame is not the list, and must not be shown as if it were.
+  if (!previous) return undefined;
+  const existing = previous.events;
   const index = existing.findIndex((e) => e.event_id === incoming.event_id);
+  // The list holds active events; an ended one matters only if it was shown.
+  if (index < 0 && incoming.status !== "active") return previous;
   const next = index >= 0 ? existing.with(index, incoming) : [...existing, incoming];
   return { events: sortEvents(next).slice(0, MAX_CACHED_EVENTS) };
 }
@@ -118,8 +123,12 @@ function open(url: string, connection: Connection): void {
   connection.source = source;
 
   source.addEventListener("open", () => {
+    // Frames sent while disconnected are gone: refetch instead of waiting for
+    // the next poll.
+    const reconnected = connection.attempt > 0;
     connection.attempt = 0;
     announce(connection, true);
+    if (reconnected) for (const listener of connection.resyncListeners) listener();
   });
 
   source.addEventListener("feed_update", (raw: MessageEvent<string>) => {
@@ -226,7 +235,7 @@ export interface LiveFeed {
  * header all read one consistent set of records.
  */
 export function useLiveFeed(options: LiveFeedOptions): LiveFeed {
-  const { lat, lon, radiusM = DEFAULT_RADIUS_M, subscribe = true } = options;
+  const { lat, lon, radiusM = DEFAULT_RADIUS_M, subscribe = false } = options;
   const queryClient = useQueryClient();
   const queryKey = eventsQueryKey(lat, lon, radiusM);
   const [streamConnected, setStreamConnected] = useState(false);
@@ -258,6 +267,12 @@ export function useLiveFeed(options: LiveFeedOptions): LiveFeed {
       (incoming) => {
         if (!isMainListEvent(incoming)) return;
         if (!withinRadius(incoming, anchor, keyRadiusM)) return;
+        // Writing to a failed query marks it successful, which would hide the
+        // "cannot reach Harborline" warning over a list that is still old.
+        if (queryClient.getQueryState(key)?.status === "error") {
+          void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
+          return;
+        }
         queryClient.setQueryData<EventsResponse>(key, (previous) =>
           mergeEvent(previous, incoming),
         );
@@ -269,9 +284,16 @@ export function useLiveFeed(options: LiveFeedOptions): LiveFeed {
     );
   }, [keySignature, queryClient, subscribe]);
 
-  return {
+  // Stable between renders, so consumers' memos and the map sources only
+  // recompute when the records change.
+  const events = useMemo(
     // A server that ignores `exclude_types` still cannot leak detections in.
-    events: query.data ? sortEvents(query.data.events.filter(isMainListEvent)) : [],
+    () => (query.data ? sortEvents(query.data.events.filter(isMainListEvent)) : []),
+    [query.data],
+  );
+
+  return {
+    events,
     isLoading: query.isPending,
     isError: query.isError,
     error: (query.error as Error | null) ?? null,

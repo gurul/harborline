@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { formatAge, formatClock, useNow } from "../lib/format";
-import { useSourceHealth } from "../lib/queries";
+import { isSourceFailing, useSourceHealth } from "../lib/queries";
 import { useLiveFeed } from "../lib/useLiveFeed";
 import { useAppState } from "./AppState";
 
@@ -48,16 +48,15 @@ function useOnline(): boolean {
  * the service cannot be reached.
  */
 export function ConnectionStatus() {
-  const { user } = useAppState();
-  const feed = useLiveFeed({ lat: user.lat, lon: user.lon });
+  const { user, openSettings } = useAppState();
+  // Mounted in every view, so this is the one place that owns the stream.
+  const feed = useLiveFeed({ lat: user.lat, lon: user.lon, subscribe: true });
   const health = useSourceHealth();
   const online = useOnline();
   const now = useNow(30_000);
 
   const since = feed.updatedAt ? formatAge(new Date(feed.updatedAt).toISOString(), now) : null;
-  const failing = (health.data?.sources ?? []).filter(
-    (s) => s.circuit_open || !s.healthy,
-  ).length;
+  const failing = (health.data?.sources ?? []).filter(isSourceFailing).length;
 
   let dot = "bg-hl-control-edge";
   let text: string;
@@ -85,18 +84,21 @@ export function ConnectionStatus() {
   }
 
   return (
-    <p role="status" className={["flex min-w-0 items-center gap-2 text-meta", textClass].join(" ")}>
-      <span aria-hidden="true" className={["h-2 w-2 shrink-0 rounded-full", dot].join(" ")} />
-      <span className="truncate">
-        {text}
-        {failing > 0 && online && !feed.isError ? (
-          <span className="text-hl-moderate">
-            {" "}
-            · {failing} {failing === 1 ? "source" : "sources"} quiet
-          </span>
-        ) : null}
-      </span>
-    </p>
+    <div className="flex min-w-0 items-center gap-2">
+      <p role="status" className={["flex min-w-0 items-center gap-2 text-meta", textClass].join(" ")}>
+        <span aria-hidden="true" className={["h-2 w-2 shrink-0 rounded-full", dot].join(" ")} />
+        <span className="truncate">{text}</span>
+      </p>
+      {failing > 0 && online && !feed.isError ? (
+        <button
+          type="button"
+          onClick={() => openSettings("sources")}
+          className="hidden min-h-11 shrink-0 items-center rounded-lg px-2 text-meta text-hl-moderate underline underline-offset-4 hover:bg-hl-raised sm:inline-flex"
+        >
+          {failing} {failing === 1 ? "source" : "sources"} not responding
+        </button>
+      ) : null}
+    </div>
   );
 }
 

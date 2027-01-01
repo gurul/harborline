@@ -39,7 +39,7 @@ export type RouteState =
   | { status: "unavailable"; destination: NearbyResource; reason: string | null; message: string }
   | { status: "error"; destination: NearbyResource; message: string };
 
-export type SettingsSection = "location" | "needs";
+export type SettingsSection = "location" | "needs" | "sources";
 
 /** The `route` an assistant answer carries. */
 export interface AnswerRoute {

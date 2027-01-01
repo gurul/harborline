@@ -3,6 +3,8 @@
 import { useEffect, useRef } from "react";
 import { FALLBACK_LABEL, formatCoordinates } from "../lib/geo";
 import { ACCESS_NEEDS, type AccessNeed } from "../lib/preferences";
+import { formatAge, useNow } from "../lib/format";
+import { isSourceFailing, useSourceHealth } from "../lib/queries";
 import { useAppState } from "./AppState";
 import { usePreferences } from "./Preferences";
 import { Button } from "./ui";
@@ -17,13 +19,18 @@ export function SettingsSheet() {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const locationRef = useRef<HTMLHeadingElement | null>(null);
   const needsRef = useRef<HTMLHeadingElement | null>(null);
+  const sourcesRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (settings.open && !dialog.open) {
       dialog.showModal();
-      const target = settings.section === "needs" ? needsRef.current : locationRef.current;
+      const target = {
+        location: locationRef.current,
+        needs: needsRef.current,
+        sources: sourcesRef.current,
+      }[settings.section];
       target?.scrollIntoView({ block: "start" });
       target?.focus();
     } else if (!settings.open && dialog.open) {
@@ -175,7 +182,77 @@ export function SettingsSheet() {
             </span>
           </label>
         </fieldset>
+
+        <section aria-labelledby="sources-title" className="flex flex-col gap-2 rounded-2xl bg-hl-panel p-4">
+          <h3 id="sources-title" ref={sourcesRef} tabIndex={-1} className="text-body font-medium">
+            Data sources
+          </h3>
+          <SourceList />
+        </section>
       </div>
     </dialog>
+  );
+}
+
+/** Each feed, whether it answers, and when it last did. */
+function SourceList() {
+  const health = useSourceHealth();
+  const now = useNow(30_000);
+  if (!health.data) {
+    return (
+      <p className="text-meta text-hl-muted">
+        {health.isPending ? "Loading sources…" : "Could not load the source list."}
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="text-meta text-hl-muted">
+        When a source is not responding, its records may be missing or old. Do not read that as
+        all-clear.
+      </p>
+      {health.isError ? (
+        <p className="text-meta text-hl-moderate">Could not refresh this list. It may be out of date.</p>
+      ) : null}
+      <ul className="flex flex-col gap-3">
+        {health.data.sources.map((source) => {
+          const failing = isSourceFailing(source);
+          const counts = source.last_success_records;
+          const records = counts ? counts.events + counts.resources + (counts.observations ?? 0) : 0;
+          // Answering with nothing is normal for some feeds and a warning for others.
+          const empty = !failing && counts !== null && records === 0 && !source.zero_rows_expected;
+          const state = failing
+            ? "Not responding"
+            : !source.last_success_at
+              ? "Waiting for the first check"
+              : empty
+                ? "Answering, but sent no records"
+                : "Working";
+          return (
+            <li key={source.id} className="flex items-start gap-3">
+              <span
+                aria-hidden="true"
+                className={[
+                  "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                  failing || empty ? "bg-hl-amber" : source.last_success_at ? "bg-hl-green" : "bg-hl-control-edge",
+                ].join(" ")}
+              />
+              <div className="min-w-0">
+                <p className="text-meta text-white">{source.label}</p>
+                <p className={["text-meta", failing || empty ? "text-hl-moderate" : "text-hl-muted"].join(" ")}>
+                  {state}
+                  {source.last_success_at
+                    ? ` · last answer ${formatAge(source.last_success_at, now)}`
+                    : failing
+                      ? " · no answer since the server started"
+                      : ""}
+                  {!failing && records > 0 ? ` · ${records} ${records === 1 ? "record" : "records"}` : ""}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

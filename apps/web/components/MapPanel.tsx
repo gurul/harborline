@@ -11,6 +11,7 @@ import type {
 } from "maplibre-gl";
 import {
   geometryCentroid,
+  nearestPointOnGeometry,
   type CanonicalEvent,
   type EventType,
   type Geometry,
@@ -45,6 +46,7 @@ import {
   type LayerState,
 } from "../lib/mapLayers";
 import { useFireDetections, useResources } from "../lib/queries";
+import { EXCLUSION_TEXT, exclusionFor, type ExclusionReason } from "../lib/ranking";
 import { useLiveFeed } from "../lib/useLiveFeed";
 import { prefersReducedMotion, useIsDesktop } from "../lib/useMediaQuery";
 import { useAppState } from "./AppState";
@@ -138,12 +140,18 @@ function buildEventLayers(events: CanonicalEvent[]) {
   return { hazards: fc(hazards), closures: fc(closures), points: fc(points), chips: fc(chips) };
 }
 
-function buildResourceLayer(resources: NearbyResource[]): FeatureCollection {
+/** A place left out of recommendations is never drawn in the "open" colour. */
+function buildResourceLayer(
+  resources: NearbyResource[],
+  exclusions: Map<string, ExclusionReason>,
+): FeatureCollection {
   return {
     type: "FeatureCollection",
     features: resources.map((resource) => {
       const emoji = RESOURCE_ICON[resource.resource_type] ?? "📍";
-      const color = RESOURCE_STATUS_COLOR[resource.operational_status];
+      const excludedOpen =
+        resource.operational_status === "open" && exclusions.has(resource.resource_id);
+      const color = RESOURCE_STATUS_COLOR[excludedOpen ? "unknown" : resource.operational_status];
       return {
         type: "Feature",
         id: resource.resource_id,
@@ -235,6 +243,11 @@ function geometryBounds(geometries: Geometry[]): LngLatBoundsLike | null {
   ];
 }
 
+/** How far out the first view of a place looks for hazards and open shelters. */
+const FRAME_RADIUS_M = 5_000;
+
+const exclusionText = (reason: ExclusionReason | undefined) => (reason ? EXCLUSION_TEXT[reason] : null);
+
 const cameraDuration = () => (prefersReducedMotion() ? 0 : 300);
 
 // --- Panel ------------------------------------------------------------------
@@ -242,6 +255,7 @@ const cameraDuration = () => (prefersReducedMotion() ? 0 : 300);
 export function MapPanel() {
   const {
     user,
+    view,
     route,
     selection,
     select,
@@ -414,7 +428,16 @@ export function MapPanel() {
 
   // --- data → sources -------------------------------------------------------
   const eventLayers = useMemo(() => buildEventLayers(events), [events]);
-  const resourceLayer = useMemo(() => buildResourceLayer(resources), [resources]);
+  const exclusions = useMemo(() => {
+    const hazards = [...events, ...detections].filter((e) => e.status === "active");
+    const out = new Map<string, ExclusionReason>();
+    for (const r of resources) {
+      const reason = exclusionFor(r, hazards, now);
+      if (reason) out.set(r.resource_id, reason);
+    }
+    return out;
+  }, [resources, events, detections, now]);
+  const resourceLayer = useMemo(() => buildResourceLayer(resources, exclusions), [resources, exclusions]);
   const fireLayer = useMemo(() => buildFireLayer(detections, now), [detections, now]);
 
   useEffect(() => {
@@ -534,6 +557,43 @@ export function MapPanel() {
     map.easeTo({ center: [user.lon, user.lat], duration: cameraDuration() });
   }, [mapReady, user.lon, user.lat]);
 
+  // --- first view of a place ----------------------------------------------------
+  // Once per location: pull back just far enough to show the nearest edge of
+  // each hazard and the open shelters. Later data never moves the camera.
+  const framedFor = useRef<string | null>(null);
+  const dataReady = !feed.isLoading && !resourcesQuery.isPending;
+  useEffect(() => {
+    const map = mapRef.current;
+    const anchor = `${user.lat},${user.lon}`;
+    if (!mapReady || !map || !dataReady || framedFor.current === anchor) return;
+    // On a phone the map has no size until its view opens.
+    if (!containerRef.current?.clientWidth) return;
+    framedFor.current = anchor;
+    if (selection || route.status !== "idle" || picking) return;
+    const at: [number, number] = [user.lon, user.lat];
+    const points: Geometry[] = [{ type: "Point", coordinates: at }];
+    for (const event of events) {
+      if (event.status !== "active") continue;
+      const nearest = nearestPointOnGeometry(at, event.geometry);
+      if (nearest.distance_m <= FRAME_RADIUS_M) points.push({ type: "Point", coordinates: nearest.point });
+    }
+    for (const r of resources) {
+      if (r.operational_status === "open" && r.distance_m <= FRAME_RADIUS_M) points.push(r.location);
+    }
+    const bounds = points.length > 1 ? geometryBounds(points) : null;
+    if (!bounds) return;
+    map.resize();
+    map.fitBounds(bounds, {
+      // The layer menu and status notes sit over the top edge.
+      padding: isDesktop
+        ? { top: 150, bottom: 70, left: 70, right: 70 }
+        : { top: 150, bottom: 60, left: 40, right: 50 },
+      maxZoom: 13.5,
+      duration: cameraDuration(),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, dataReady, view, user.lat, user.lon]);
+
   const fireStatus = fireQuery.isPending
     ? "Loading."
     : fireQuery.isError
@@ -592,7 +652,11 @@ export function MapPanel() {
       <div className="pointer-events-none absolute inset-x-3 bottom-8 z-20 flex flex-col gap-2 sm:max-w-md">
         {selectedResource &&
         !(route.status !== "idle" && route.destination.resource_id === selectedResource.resource_id) ? (
-          <PlaceCard resource={selectedResource} now={now} onRoute={requestRoute} onClose={clearSelection} />
+          <PlaceCard
+            resource={selectedResource}
+            exclusion={exclusionText(exclusions.get(selectedResource.resource_id))}
+            now={now}
+            onRoute={requestRoute} onClose={clearSelection} />
         ) : null}
         {selectedEvent && !isDesktop ? (
           <section
